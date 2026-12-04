@@ -3,12 +3,11 @@
 import { db } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { renderToBuffer } from "@react-pdf/renderer";
-import { SuratPeminjamanDocument } from "@/components/pdf/surat-peminjaman";
 import { uploadBufferToMinio } from "@/lib/minio";
 import { DEFAULT_PENGAWAS_GUDANG } from "@/lib/gudang-signatories";
 import { groupLoanItemsForPdf } from "@/lib/inventory";
 import { allocateAvailableUnits } from "@/lib/inventory";
+import { sendPushToLocationAdmins } from "@/lib/push";
 
 export async function approveLoanAction(formData: FormData) {
   const loanId = String(formData.get("loanId") ?? "");
@@ -73,6 +72,10 @@ export async function approveLoanAction(formData: FormData) {
   // Generate PDF
   let documentUrl: string | null = null;
   try {
+    const [{ renderToBuffer }, { SuratPeminjamanDocument }] = await Promise.all([
+      import("@react-pdf/renderer"),
+      import("@/components/pdf/surat-peminjaman"),
+    ]);
     const pdfGroupedItems = groupLoanItemsForPdf(sortedItems);
     const pdfBuffer = await renderToBuffer(
       SuratPeminjamanDocument({
@@ -158,6 +161,14 @@ export async function approveLoanAction(formData: FormData) {
   });
 
   revalidatePath("/admin/peminjaman");
+  
+  // Send push notification for approved loan
+  sendPushToLocationAdmins(loan!.locationId, {
+    title: "Peminjaman Disetujui",
+    body: `Peminjaman dari ${loan!.borrowerName} (${loan!.borrowerDivision}) telah disetujui.`,
+    url: `/admin/peminjaman/${loanId}`,
+  }).catch(() => {});
+
   redirect(`/admin/peminjaman/${loanId}?success=approved`);
 }
 
